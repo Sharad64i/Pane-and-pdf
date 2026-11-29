@@ -1,0 +1,56 @@
+/* Document editor styles. All vertical spacing is padding (never margins) so block heights add up exactly the way
+   src/services/pdf/writeLayout.js adds them; keep the two in sync (line height 1.2, 8pt after paragraphs, 22pt list indent...). */
+.wdoc {
+  position: relative; z-index: 1; box-sizing: border-box;
+  width: var(--pw); min-height: var(--ph); padding: var(--mt) var(--mr) var(--mb) var(--ml);
+  color: #000; background: transparent; caret-color: #000;
+  font-family: Helvetica, Arial, "Liberation Sans", sans-serif; font-size: 11pt; line-height: 1.2;
+  white-space: pre-wrap; overflow-wrap: break-word; outline: none;
+}
+.wdoc p { margin: 0; padding: 0 0 8pt; }
+.wdoc h1, .wdoc h2, .wdoc h3, .wdoc h4 { margin: 0; font-weight: 700; line-height: 1.2; }
+.wdoc h1 { font-size: 22pt; padding: 16pt 0 6pt; }
+.wdoc h2 { font-size: 17pt; padding: 14pt 0 5pt; }
+.wdoc h3 { font-size: 14pt; padding: 12pt 0 4pt; }
+.wdoc h4 { font-size: 12pt; padding: 10pt 0 3pt; }
+.wdoc ul, .wdoc ol { margin: 0; padding: 0 0 8pt 22pt; }
+.wdoc ul { list-style: disc outside; }
+.wdoc ul ul { list-style: "\2013\00a0" outside; }
+.wdoc ul ul ul { list-style: "-\00a0" outside; }
+.wdoc ol { list-style: decimal outside; }
+.wdoc li { margin: 0; padding: 0; }
+.wdoc li > ul, .wdoc li > ol { padding-bottom: 0; }
+.wdoc li > p { padding-bottom: 0 !important; }
+.wdoc blockquote { margin: 0 0 0 6pt; padding: 0 0 0 15.5pt; border-left: 2.5pt solid #c4c7cc; }
+.wdoc pre { margin: 0; padding: 6pt 8pt; border-bottom: 8pt solid transparent; background: #f3f4f6; background-clip: padding-box; font: 10pt/1.3 "Courier New", Courier, "Liberation Mono", monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
+.wdoc pre code { font: inherit; background: none; }
+.wdoc code { font-family: "Courier New", Courier, "Liberation Mono", monospace; background: #f3f4f6; }
+.wdoc hr { margin: 0; border: 0; height: 14pt; background: linear-gradient(#9ca3af, #9ca3af) center / 100% 0.75pt no-repeat; }
+.wdoc a { color: #1a56db; text-decoration: underline; }
+.wdoc mark { color: inherit; padding: 0; }
+.wdoc sup, .wdoc sub { font-size: 0.65em; line-height: 0; position: relative; vertical-align: baseline; }
+.wdoc sup { top: -0.35em; }
+.wdoc sub { top: 0.12em; }
+.wdoc .tableWrapper { padding: 0 0 8pt; overflow: visible; }
+.wdoc table { border-collapse: collapse; table-layout: fixed; width: 100%; margin: 0; }
+.wdoc td, .wdoc th { border: 1px solid #9ca3af; padding: 4pt; vertical-align: top; position: relative; }
+.wdoc th { background: #f1f3f5; font-weight: 700; text-align: left; }
+.wdoc td p, .wdoc th p { padding-bottom: 4pt !important; }
+.wdoc td > :last-child, .wdoc th > :last-child { padding-bottom: 0 !important; }
+.wdoc .selectedCell::after { content: ""; position: absolute; inset: 0; background: rgba(14, 107, 92, 0.18); pointer-events: none; }
+.wdoc .wimg { position: relative; display: block; margin: 0; padding: 0 0 8pt; }
+.wdoc .wimg img { display: block; width: 100%; height: auto; }
+.wdoc .wimg figcaption { padding-top: 3pt; font-size: 9pt; line-height: 1.2; color: #555; text-align: center; white-space: pre-wrap; }
+.wdoc .wimg.is-selected img { outline: 2px solid #0e6b5c; outline-offset: 1px; }
+.wdoc .wimg-handle { position: absolute; right: -6px; bottom: calc(8pt - 6px); width: 12px; height: 12px; border: 2px solid #fff; border-radius: 3px; background: #0e6b5c; cursor: nwse-resize; display: none; touch-action: none; }
+.wdoc .wimg.is-selected .wimg-handle, .wdoc .wimg:hover .wimg-handle { display: block; }
+.wdoc .page-break { position: relative; height: 0; margin: 0; padding: 0; user-select: none; }
+.wdoc .page-break::before { content: ""; position: absolute; left: 0; right: 0; top: 0; border-top: 1px dashed #8d95a3; }
+.wdoc .page-break::after { content: "Page break"; position: absolute; right: 0; top: -9px; padding-left: 6px; background: #fff; font-size: 8pt; color: #7a8394; }
+.wdoc .page-break.ProseMirror-selectednode::before { border-top-color: #0e6b5c; }
+.wdoc .pg-spacer { display: block; margin: 0; padding: 0; border: 0; list-style: none; pointer-events: none; user-select: none; }
+.wdoc ::selection { background: #bcd7ff; color: #000; }
+.wdoc .ProseMirror-gapcursor::after { border-top-color: #000; }
+
+.wsheet { position: absolute; left: 0; box-shadow: 0 1px 3px rgba(0, 0, 0, 0.25), 0 6px 18px rgba(0, 0, 0, 0.12); overflow: hidden; pointer-events: none; user-select: none; }
+.wsheet-text { position: absolute; font: 9pt/1 Helvetica, Arial, "Liberation Sans", sans-serif; color: #595e66; white-space: pre; overflow: hidden; }

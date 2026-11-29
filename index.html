@@ -4,22 +4,10 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="referrer" content="no-referrer" />
-    <link rel="icon" href="/icons/icon.svg" type="image/svg+xml" />
-    <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png" />
-    <meta name="google-site-verification" content="S4IikbiCQfMKuBvuOpni3i3tcUnl36uWuiyIQ4Q-qa4" />
-    <script>
-      // Apply the saved theme before first paint so bright/dark never flashes.
-      try {
-        var theme = localStorage.getItem('pane-and-pdf:theme');
-        if (theme === 'bright' || theme === 'dark') {
-          document.documentElement.setAttribute('data-theme', theme);
-        }
-      } catch (e) {}
-    </script>
     <title>Pāne&amp;PDF — private PDF tools in your browser</title>
   </head>
   <body>
     <div id="root"></div>
-    <script type="module" src="/src/main.tsx"></script>
+    <script type="module" src="/src/main.jsx"></script>
   </body>
 </html>
