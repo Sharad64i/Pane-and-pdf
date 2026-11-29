@@ -78,7 +78,19 @@ const ITEM_LABELS: Record<AnnotationItem['type'], string> = {
   highlight: 'Highlight',
   ink: 'Drawing',
 };
-const COLORS = ['#e11d48', '#2563eb', '#16a34a', '#111827', '#facc15'];
+const COLORS = [
+  '#e11d48', // red
+  '#f97316', // orange
+  '#facc15', // yellow
+  '#16a34a', // green
+  '#14b8a6', // teal
+  '#2563eb', // blue
+  '#7c3aed', // purple
+  '#ec4899', // pink
+  '#111827', // black
+  '#6b7280', // grey
+  '#ffffff', // white
+];
 const CSS_FAMILY: Record<FontFamily, string> = {
   sans: 'Helvetica, Arial, sans-serif',
   serif: '"Times New Roman", Times, serif',
@@ -829,12 +841,13 @@ function Editor({ id }: { id: string }) {
               </div>
             )}
             {!selectedRun && (
-              <div className="flex gap-2.5">
+              <div className="flex flex-wrap gap-2.5">
                 {COLORS.map((c) => (
                   <button
                     key={c}
                     type="button"
                     aria-label={`Color ${c}`}
+                    title={c}
                     onClick={() => {
                       setColor(c);
                       if (selected) setField('color', c);
