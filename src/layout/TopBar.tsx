@@ -5,6 +5,7 @@ import { APP_NAME } from '../config/app';
 import { getUsage, type StorageUsage } from '../services/storage/storageService';
 import { formatBytes } from '../lib/format';
 import ToolsMenu from './ToolsMenu';
+import ThemeToggle from './ThemeToggle';
 
 function StorageBadge() {
   const [usage, setUsage] = useState<StorageUsage | null>(null);
@@ -33,6 +34,7 @@ export default function TopBar() {
       <span className="hidden items-center gap-2 rounded-full bg-brand/10 px-3 py-1.5 text-[13px] font-medium text-brand lg:flex">
         <Lock size={14} /> Files never leave this device
       </span>
+      <ThemeToggle />
       <ToolsMenu />
       <StorageBadge />
     </header>
