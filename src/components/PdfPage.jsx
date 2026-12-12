@@ -34,7 +34,7 @@ export default function PdfPage({ pdf, pageNumber, scale = 1, rotation = 0, eage
   }, [visible, size, pdf, pageNumber, scale, rotation]);
 
   return (
-    <div ref={box} className={`relative bg-white shadow-sm ${className}`} style={size ? { width: size.w, height: size.h } : { width: 200 * scale, height: 280 * scale }}>
+    <div ref={box} className={`relative shadow-sm ${className || 'bg-white'}`} style={size ? { width: size.w, height: size.h } : { width: 200 * scale, height: 280 * scale }}>
       <canvas ref={canvas} className="block" />
       {children}
     </div>

@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
-import { AlignCenter, AlignLeft, AlignRight, ArrowLeft, Bold, ChevronLeft, ChevronRight, Highlighter, Italic, MousePointer2, Pencil, Redo2, Square, TextCursorInput, Trash2, Type, Undo2 } from 'lucide-react';
-import { Alert, Button, Card, Spinner } from '../ui';
+import { AlignCenter, AlignLeft, AlignRight, ArrowLeft, Bold, ChevronLeft, ChevronRight, Copy, Highlighter, Italic, MousePointer2, Pencil, Redo2, Square, TextCursorInput, Trash2, Type, Undo2 } from 'lucide-react';
+import { Alert, Button, Spinner } from '../ui';
 import PdfPage from '../components/PdfPage';
 import PickDocument from '../components/PickDocument';
 import { usePdfDocument, useStoredDocument } from '../hooks/usePdfDocument';
@@ -10,6 +10,10 @@ import { pdfOps } from '../services/pdf/engine';
 import { getTextRuns } from '../services/pdf/textRuns';
 import { sampleBoxColors } from '../lib/canvasSample';
 import { checkQuota, getPref, replaceDocumentBlob, setPref } from '../services/storage/storageService';
+import TextBlockItem from '../annotate/TextBlockItem';
+import { TEXT_BLOCK, createTextBlock, ensureIdCounter, nextId, normalizeItems, nudgeBlock, plainTextToHtml } from '../annotate/model';
+import { htmlFromClipboard, sanitizeRichHtml } from '../annotate/sanitizeRichText';
+import '../annotate/annotate.css';
 
 const SCALE = 1.2;
 const TOOLS = [['select', 'Select', MousePointer2], ['edittext', 'Edit existing text', TextCursorInput], ['text', 'Add text', Type], ['highlight', 'Highlight', Highlighter], ['rect', 'Box', Square], ['ink', 'Draw', Pencil]];
@@ -38,18 +42,22 @@ function Editor({ id }) {
   const [runs, setRuns] = useState([]);       // detected text on the current page
   const [rendered, setRendered] = useState(-1);
   const [hover, setHover] = useState(null);
-  const svg = useRef(null), drag = useRef(null), nextId = useRef(0), canvasEl = useRef(null);
+  const [bgMode, setBgMode] = useState('paper');
+  const svg = useRef(null), drag = useRef(null), nextIdRef = useRef(0), canvasEl = useRef(null);
   const past = useRef([]), future = useRef([]), lastKey = useRef(null);
+  const clip = useRef(null);
   const [, bump] = useState(0);
   const { busy, error, run } = useTask();
 
   useEffect(() => { // load earlier (still editable) annotations for this document
     if (!blob) return undefined;
     let dead = false;
-    Promise.all([getPref(`annot-base:${id}`, null), getPref(`annot:${id}`, [])]).then(([b, saved]) => {
+    Promise.all([getPref(`annot-base:${id}`, null), getPref(`annot:${id}`, []), getPref('annot-bg-mode', 'paper')]).then(([b, saved, bg]) => {
       if (dead) return;
-      nextId.current = Math.max(0, ...saved.map((i) => i.id || 0));
-      setItems(saved); setBase(b || blob);
+      const normalized = normalizeItems(saved);
+      nextIdRef.current = Math.max(0, ...normalized.map((i) => i.id || 0));
+      ensureIdCounter(normalized);
+      setItems(normalized); setBase(b || blob); setBgMode(bg === 'dark' ? 'dark' : 'paper');
     });
     return () => { dead = true; };
   }, [blob, id]);
@@ -76,20 +84,74 @@ function Editor({ id }) {
   const selected = items.find((i) => i.id === sel);
   const editItem = items.find((i) => i.id === editing);
   const textual = selected && (selected.type === 'text' || selected.type === 'edit');
+  const isTextBlock = selected?.type === TEXT_BLOCK;
   const goPage = (n) => { setPage(n); setSel(null); setEditing(null); setRuns([]); setRendered(-1); };
   const setField = (k, v, key = null) => { snap(key ? `${sel}:${k}` : null); patch(sel, { [k]: v }); };
+  const setBlockStyle = (k, v) => { if (!selected || selected.type !== TEXT_BLOCK) return; snap(`${sel}:style:${k}`); patch(sel, { style: { ...(selected.style || {}), [k]: v } }); };
+
+  const duplicateBlock = (it, offset = 0.012) => {
+    if (!it || it.type !== TEXT_BLOCK) return;
+    snap();
+    nextIdRef.current += 1; const copy = { ...it, id: nextIdRef.current, x: it.x + offset, y: it.y + offset };
+    setItems((c) => [...c, copy]); setSel(copy.id); setEditing(null);
+  };
 
   useEffect(() => {
     const onKey = (e) => {
-      if (editing || /INPUT|SELECT|TEXTAREA/.test(e.target.tagName)) return;
+      const tag = e.target?.tagName;
+      const inField = /INPUT|SELECT|TEXTAREA/.test(tag) || e.target?.isContentEditable;
+      if (inField) return;
       const mod = e.ctrlKey || e.metaKey;
-      if (mod && e.key.toLowerCase() === 'z') { e.preventDefault(); e.shiftKey ? redo() : undo(); }
-      else if (mod && e.key.toLowerCase() === 'y') { e.preventDefault(); redo(); }
-      else if ((e.key === 'Delete' || e.key === 'Backspace') && sel) { e.preventDefault(); remove(sel); }
+      if (mod && e.key.toLowerCase() === 'z') { e.preventDefault(); e.shiftKey ? redo() : undo(); return; }
+      if (mod && e.key.toLowerCase() === 'y') { e.preventDefault(); redo(); return; }
+      if (!selected) return;
+      if ((e.key === 'Delete' || e.key === 'Backspace') && sel) { e.preventDefault(); remove(sel); return; }
+      if (selected.type === TEXT_BLOCK) {
+        if (mod && e.key.toLowerCase() === 'c') { e.preventDefault(); clip.current = { ...selected }; return; }
+        if (mod && e.key.toLowerCase() === 'x') { e.preventDefault(); clip.current = { ...selected }; remove(sel); return; }
+        if (mod && e.key.toLowerCase() === 'd') { e.preventDefault(); duplicateBlock(selected); return; }
+        if (['ArrowLeft','ArrowRight','ArrowUp','ArrowDown'].includes(e.key)) {
+          e.preventDefault();
+          const step = (e.shiftKey ? 10 : 1);
+          const dx = (e.key === 'ArrowLeft' ? -step : e.key === 'ArrowRight' ? step : 0) / (dims.w || 1);
+          const dy = (e.key === 'ArrowUp' ? -step : e.key === 'ArrowDown' ? step : 0) / (dims.h || 1);
+          snap(); // one undo step per keypress
+          setItems((c) => c.map((x) => (x.id === sel && x.type === TEXT_BLOCK ? nudgeBlock(x, dx, dy) : x)));
+          return;
+        }
+      }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [sel, editing, items]);
+  }, [sel, editing, items, selected, dims]);
+
+  // Paste: create a text block from clipboard when not editing.
+  useEffect(() => {
+    const onPaste = (e) => {
+      const tag = e.target?.tagName;
+      const inField = /INPUT|SELECT|TEXTAREA/.test(tag) || e.target?.isContentEditable;
+      if (inField) return;
+      const html = htmlFromClipboard(e.clipboardData);
+      if (!html) {
+        // maybe internal clipboard
+        if (clip.current && clip.current.type === TEXT_BLOCK) {
+          e.preventDefault();
+          nextIdRef.current += 1; const it = { ...clip.current, id: nextIdRef.current, page, x: clip.current.x + 0.012, y: clip.current.y + 0.012 };
+          snap(); setItems((c) => [...c, it]); setSel(it.id); setEditing(null); setTool('select');
+        }
+        return;
+      }
+      e.preventDefault();
+      snap();
+      const it = createTextBlock({ page, x: 0.08, y: 0.08, html });
+      // give it a reasonable initial width relative to page
+      it.baseW = 0.42; it.w = it.baseW * it.scale; it.baseH = 0.18; it.h = it.baseH * it.scale;
+      nextIdRef.current += 1; it.id = nextIdRef.current;
+      setItems((c) => [...c, it]); setSel(it.id); setEditing(null); setTool('select');
+    };
+    window.addEventListener('paste', onPaste);
+    return () => window.removeEventListener('paste', onPaste);
+  }, [items, page]);
 
   const pt = (e) => { const r = svg.current.getBoundingClientRect(); return [(e.clientX - r.left) / r.width, (e.clientY - r.top) / r.height]; };
 
@@ -99,7 +161,7 @@ function Editor({ id }) {
     if (existing) { setSel(existing.id); setEditing(existing.id); return; }
     const { bg, fg } = sampleBoxColors(canvasEl.current, { x: r.x * dims.w, y: r.y * dims.h, w: r.w * dims.w, h: r.h * dims.h });
     snap();
-    const it = { id: ++nextId.current, page, type: 'edit', runKey: r.key, orig: r.str, text: r.str, x: r.x, y: r.y, w: r.w, h: r.h, by: r.by, size: r.size, color: fg, bg, family: r.family, bold: r.bold, italic: r.italic, align: 'left' };
+    const it = { id: ++nextIdRef.current, page, type: 'edit', runKey: r.key, orig: r.str, text: r.str, x: r.x, y: r.y, w: r.w, h: r.h, by: r.by, size: r.size, color: fg, bg, family: r.family, bold: r.bold, italic: r.italic, align: 'left' };
     setItems((c) => [...c, it]); setSel(it.id); setEditing(it.id);
   };
 
@@ -109,7 +171,10 @@ function Editor({ id }) {
     e.currentTarget.setPointerCapture(e.pointerId);
     if (tool === 'text') {
       snap();
-      const it = { id: ++nextId.current, page, type: 'text', x, y, text: 'Text', size: 14, color, family: 'sans', bold: false, italic: false };
+      const it = createTextBlock({ page, x, y, html: '<p>Text</p>', w: 0.26, h: 0.1 });
+      it.id = ++nextIdRef.current;
+      // position so top-left is at click
+      it.x = x; it.y = y;
       setItems((c) => [...c, it]); setSel(it.id); setEditing(it.id); setTool('select'); return;
     }
     setSel(null);
@@ -118,7 +183,7 @@ function Editor({ id }) {
   const startDrag = (e, it, mode = 'move') => {
     if (tool !== 'select') return;
     e.stopPropagation(); setSel(it.id); if (editing !== it.id) setEditing(null);
-    if (it.type === 'edit') return; // edited text stays over the original; it is not moved
+    if (it.type === 'edit' || it.type === TEXT_BLOCK) return; // text blocks handled by their own component
     svg.current.setPointerCapture(e.pointerId);
     drag.current = { id: it.id, mode, start: pt(e), orig: it, snapped: false };
   };
@@ -140,7 +205,7 @@ function Editor({ id }) {
     drag.current = null;
     if (draft && (draft.type === 'ink' ? draft.points.length > 1 : draft.w > 0.005)) {
       snap();
-      const { ox, oy, ...it } = draft; const n = { ...it, id: ++nextId.current };
+      const { ox, oy, ...it } = draft; const n = { ...it, id: ++nextIdRef.current };
       setItems((c) => [...c, n]); setSel(n.id); setTool('select');
     }
     setDraft(null);
@@ -148,12 +213,15 @@ function Editor({ id }) {
   const finishEdit = () => { lastKey.current = null; if (editItem?.type === 'text' && !editItem.text.trim()) remove(editItem.id); else setEditing(null); };
 
   const save = () => run(async (p) => {
-    const bad = items.find((i) => i.text && !SAFE.test(i.text));
+    // Only legacy text/edit items are restricted to WinAnsi-safe chars.
+    const bad = items.find((i) => (i.type === 'text' || i.type === 'edit') && i.text && !SAFE.test(i.text));
     if (bad) throw new Error(`"${bad.text.slice(0, 30)}" has characters the built-in fonts can't draw. Use Latin letters, digits and common punctuation.`);
+    // Sanitize text block HTML before persisting/exporting.
+    const cleanItems = items.map((it) => it.type === TEXT_BLOCK ? { ...it, html: sanitizeRichHtml(it.html) || '<p><br></p>' } : it);
     if (!(await getPref(`annot-base:${id}`, null))) { await checkQuota(base.size); await setPref(`annot-base:${id}`, base); }
-    const out = await pdfOps.annotate(base, items, { onProgress: p });
+    const out = await pdfOps.annotate(base, cleanItems, { onProgress: p });
     await replaceDocumentBlob(id, out, { label: 'Annotations' });
-    await setPref(`annot:${id}`, items);
+    await setPref(`annot:${id}`, cleanItems);
     nav(`/view/${id}`);
   });
 
@@ -180,6 +248,7 @@ function Editor({ id }) {
     return <rect x={it.x * W} y={it.y * H} width={it.w * W} height={it.h * H} fill={it.type === 'highlight' ? it.color : 'none'} fillOpacity={0.35} stroke={it.type === 'rect' ? it.color : 'none'} strokeWidth={1.5 * SCALE} />;
   };
   const shape = (it) => {
+    if (it.type === TEXT_BLOCK) return null;
     const b = box(it), grab = tool === 'select', on = sel === it.id;
     return (
       <g key={it.id} style={{ pointerEvents: grab ? 'auto' : 'none', cursor: grab ? (it.type === 'edit' ? 'pointer' : 'move') : undefined }}
@@ -200,6 +269,11 @@ function Editor({ id }) {
   };
   const fieldCls = 'mt-1.5 block rounded-ui border border-line bg-surface px-2.5 py-2 text-sm font-normal';
 
+  const workspaceCls = bgMode === 'dark'
+    ? 'flex justify-center overflow-auto p-6 bg-[#2a2f36]'
+    : 'flex justify-center overflow-auto p-6 bg-[#eef1f4]';
+  const pagePaperBg = bgMode === 'dark' ? 'bg-[#f6f3ee]' : 'bg-white';
+
   return (
     <div className="mx-auto max-w-[1400px] space-y-4">
       <div className="flex flex-wrap items-center gap-3 rounded-ui border border-line bg-surface px-4 py-3">
@@ -207,6 +281,10 @@ function Editor({ id }) {
         <div className="min-w-0 truncate font-semibold" title={meta?.name}>{meta?.name || 'Annotate'}</div>
         <span className="rounded-full bg-brand/10 px-2.5 py-1 text-xs text-brand">Saved on this device</span>
         <span className="flex-1" />
+        <div className="flex items-center gap-1 rounded-ui border border-line p-1" aria-label="Background mode">
+          <button type="button" className={`rounded px-2.5 py-1.5 text-xs ${bgMode === 'paper' ? 'bg-brand text-brand-fg' : 'text-fg hover:bg-surface-2'}`} onClick={() => { setBgMode('paper'); setPref('annot-bg-mode', 'paper'); }}>Paper</button>
+          <button type="button" className={`rounded px-2.5 py-1.5 text-xs ${bgMode === 'dark' ? 'bg-brand text-brand-fg' : 'text-fg hover:bg-surface-2'}`} onClick={() => { setBgMode('dark'); setPref('annot-bg-mode', 'dark'); }}>Dark</button>
+        </div>
         <Button disabled={!past.current.length} onClick={undo}><Undo2 size={14} /> Undo</Button>
         <Button disabled={!future.current.length} onClick={redo}><Redo2 size={14} /> Redo</Button>
         <Button variant="primary" disabled={busy || !base || (!items.length && base === blob)} onClick={save}>{busy && <Spinner />} Save changes</Button>
@@ -230,18 +308,33 @@ function Editor({ id }) {
               </button>
             ))}
           </aside>
-          <div className="flex justify-center overflow-auto p-6">
-            <PdfPage key={page} pdf={pdf} pageNumber={page + 1} scale={SCALE} eager onRendered={(r) => { canvasEl.current = r.canvas; setDims({ w: r.width, h: r.height }); setRendered(page); }}>
+          <div className={workspaceCls}>
+            <PdfPage key={page} pdf={pdf} pageNumber={page + 1} scale={SCALE} className={pagePaperBg} eager onRendered={(r) => { canvasEl.current = r.canvas; setDims({ w: r.width, h: r.height }); setRendered(page); }}>
               <svg ref={svg} width={W} height={H} className="absolute inset-0 touch-none" style={{ cursor: tool === 'select' ? 'default' : tool === 'edittext' || tool === 'text' ? 'text' : 'crosshair' }}
                 onPointerDown={down} onPointerMove={move} onPointerUp={up}>
-                {mine.map(shape)}
+                {mine.filter((it) => it.type !== TEXT_BLOCK).map(shape)}
                 {tool === 'edittext' && runs.map((r) => (
                   <rect key={r.key} x={r.x * W} y={r.y * H} width={r.w * W} height={r.h * H} fill="transparent" stroke="#2563eb" strokeWidth={1} strokeOpacity={hover === r.key ? 1 : 0.3}
                     style={{ cursor: 'text' }} onPointerEnter={() => setHover(r.key)} onPointerLeave={() => setHover(null)} onPointerDown={(e) => { e.stopPropagation(); startEdit(r); }} />
                 ))}
                 {draft && visual(draft)}
               </svg>
-              {editItem && editItem.page === page && (
+              {mine.filter((it) => it.type === TEXT_BLOCK).map((it) => (
+                <TextBlockItem
+                  key={it.id}
+                  item={it}
+                  pageW={W}
+                  pageH={H}
+                  selected={sel === it.id}
+                  editing={editing === it.id}
+                  onSelect={() => { setSel(it.id); if (editing !== it.id) setEditing(null); }}
+                  onStartEdit={() => { setSel(it.id); setEditing(it.id); snap(`${it.id}:edit`); }}
+                  onSnap={() => snap()}
+                  onChange={(p, live) => { if (!live) { /* not used */ } patch(it.id, p); }}
+                  onCommit={(html) => { patch(it.id, { html }); setEditing(null); lastKey.current = null; }}
+                />
+              ))}
+              {editItem && editItem.page === page && editItem.type !== TEXT_BLOCK && (
                 <input autoFocus value={editItem.text} onFocus={(e) => e.target.select()} onChange={(e) => { snap(`${editItem.id}:text`); patch(editItem.id, { text: e.target.value }); }}
                   onBlur={finishEdit} onKeyDown={(e) => { if (e.key === 'Enter' || e.key === 'Escape') e.currentTarget.blur(); }}
                   className="absolute border border-brand px-0.5 outline-none" style={inputStyle(editItem)} />
@@ -254,10 +347,35 @@ function Editor({ id }) {
               <span className="text-sm">Page {page + 1} / {pdf.numPages}</span>
               <Button size="icon" disabled={page >= pdf.numPages - 1} aria-label="Next page" onClick={() => goPage(page + 1)}><ChevronRight size={16} /></Button>
             </div>
-            <h2 className="font-display text-lg font-bold">{selected ? { edit: 'Edited text', text: 'Text', rect: 'Box', highlight: 'Highlight', ink: 'Drawing' }[selected.type] : 'Color'}</h2>
+            <h2 className="font-display text-lg font-bold">{selected ? { edit: 'Edited text', text: 'Text', rect: 'Box', highlight: 'Highlight', ink: 'Drawing', [TEXT_BLOCK]: 'Text block' }[selected.type] : 'Color'}</h2>
             <div className="flex gap-2.5">{COLORS.map((c) => (
-              <button key={c} type="button" aria-label={`Color ${c}`} onClick={() => { setColor(c); if (selected) setField('color', c); }}
-                className={`h-7 w-7 rounded-full border-[3px] ${(selected ? selected.color : color) === c ? 'border-fg' : 'border-surface ring-1 ring-line'}`} style={{ background: c }} />))}</div>
+              <button key={c} type="button" aria-label={`Color ${c}`} onClick={() => { setColor(c); if (selected?.type === TEXT_BLOCK) setBlockStyle('color', c); else if (selected) setField('color', c); }}
+                className={`h-7 w-7 rounded-full border-[3px] ${(selected ? (selected.type === TEXT_BLOCK ? selected.style?.color : selected.color) : color) === c ? 'border-fg' : 'border-surface ring-1 ring-line'}`} style={{ background: c }} />))}</div>
+
+            {isTextBlock && (
+              <>
+                <div className="flex gap-3">
+                  <label className="text-sm font-medium">Size
+                    <input type="number" min="8" max="96" step="1" value={Math.round(selected.style?.fontSize || 16)} onChange={(e) => setBlockStyle('fontSize', Math.min(96, Math.max(8, +e.target.value || 16)))} className={`${fieldCls} w-20`} /></label>
+                  <label className="min-w-0 flex-1 text-sm font-medium">Font
+                    <select value={selected.style?.fontFamily || 'sans'} onChange={(e) => setBlockStyle('fontFamily', e.target.value)} className={`${fieldCls} w-full`}>
+                      <option value="sans">Sans (Helvetica)</option><option value="serif">Serif (Times)</option><option value="mono">Mono (Courier)</option></select></label>
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  <Button size="icon" aria-label="Bold" onClick={() => { if (editing === selected.id) { document.execCommand('bold'); } else { setBlockStyle('fontWeight', (selected.style?.fontWeight || 400) >= 700 ? 400 : 700); } }}><Bold size={14} /></Button>
+                  <Button size="icon" aria-label="Italic" onClick={() => { if (editing === selected.id) { document.execCommand('italic'); } else { setBlockStyle('fontStyle', selected.style?.fontStyle === 'italic' ? 'normal' : 'italic'); } }}><Italic size={14} /></Button>
+                  {[['left', AlignLeft], ['center', AlignCenter], ['right', AlignRight]].map(([a, Icon]) => (
+                    <Button key={a} size="icon" variant={(selected.style?.align || 'left') === a ? 'primary' : 'secondary'} aria-label={`Align ${a}`} onClick={() => setBlockStyle('align', a)}><Icon size={14} /></Button>))}
+                </div>
+                <label className="flex items-center gap-2 text-sm">Text color <input type="color" value={selected.style?.color || '#111827'} onChange={(e) => setBlockStyle('color', e.target.value)} className="h-7 w-9 cursor-pointer rounded border border-line bg-transparent" /></label>
+                <p className="text-xs text-muted">Double-click to edit. Paste keeps headings, lists, bold and italic.</p>
+                <div className="grid gap-2">
+                  <Button size="sm" onClick={() => duplicateBlock(selected)}><Copy size={14} /> Duplicate</Button>
+                  <Button variant="danger" className="w-full" onClick={() => remove(selected.id)}><Trash2 size={14} /> Delete</Button>
+                </div>
+              </>
+            )}
+
             {textual && (
               <>
                 <label className="block text-sm font-medium">Wording
@@ -282,13 +400,14 @@ function Editor({ id }) {
                 </div>
               </>
             )}
+
             {selected?.type === 'edit' ? (
               <div className="grid gap-2">
                 <Button size="sm" onClick={() => { snap(); patch(selected.id, { text: '' }); setEditing(null); }}><Trash2 size={14} /> Delete this text</Button>
                 <Button size="sm" variant="ghost" onClick={() => remove(selected.id)}>Restore original</Button>
               </div>
-            ) : selected ? <Button variant="danger" className="w-full" onClick={() => remove(selected.id)}><Trash2 size={14} /> Delete</Button>
-              : <p className="text-sm text-muted">Pick <b>Edit existing text</b> and click a line on the page to change, restyle or delete it. Use Select to move things you added.</p>}
+            ) : selected && selected.type !== TEXT_BLOCK ? <Button variant="danger" className="w-full" onClick={() => remove(selected.id)}><Trash2 size={14} /> Delete</Button>
+              : !selected ? <p className="text-sm text-muted">Pick <b>Edit existing text</b> to change existing PDF text. Use <b>Add text</b> or paste (Ctrl+V) to place a movable text block. Use Select to move, resize, rotate or edit items.</p> : null}
             <p className="border-t border-line pt-3 text-xs leading-relaxed text-muted">Edited text is placed over a patch that hides the original, using standard PDF fonts, so the look can differ slightly. The original text stays in the file's data underneath, so don't use this to hide sensitive information. Ctrl+Z undoes; Delete removes the selected item.</p>
           </aside>
         </div>
