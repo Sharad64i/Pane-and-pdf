@@ -69,6 +69,12 @@ function Editor({ id }) {
     return () => { dead = true; };
   }, [pdf, page, rendered]);
 
+  useEffect(() => {
+    const onBg = (e) => setBgMode(e?.detail === 'dark' ? 'dark' : 'paper');
+    window.addEventListener('pane:bgmode', onBg);
+    return () => window.removeEventListener('pane:bgmode', onBg);
+  }, []);
+
   // ---- undo / redo: call snap() right before a change; same key = one step (e.g. typing) ----
   const snap = (key = null) => {
     if (key && lastKey.current === key) return;
@@ -281,10 +287,6 @@ function Editor({ id }) {
         <div className="min-w-0 truncate font-semibold" title={meta?.name}>{meta?.name || 'Annotate'}</div>
         <span className="rounded-full bg-brand/10 px-2.5 py-1 text-xs text-brand">Saved on this device</span>
         <span className="flex-1" />
-        <div className="flex items-center gap-1 rounded-ui border border-line p-1" aria-label="Background mode">
-          <button type="button" className={`rounded px-2.5 py-1.5 text-xs ${bgMode === 'paper' ? 'bg-brand text-brand-fg' : 'text-fg hover:bg-surface-2'}`} onClick={() => { setBgMode('paper'); setPref('annot-bg-mode', 'paper'); }}>Paper</button>
-          <button type="button" className={`rounded px-2.5 py-1.5 text-xs ${bgMode === 'dark' ? 'bg-brand text-brand-fg' : 'text-fg hover:bg-surface-2'}`} onClick={() => { setBgMode('dark'); setPref('annot-bg-mode', 'dark'); }}>Dark</button>
-        </div>
         <Button disabled={!past.current.length} onClick={undo}><Undo2 size={14} /> Undo</Button>
         <Button disabled={!future.current.length} onClick={redo}><Redo2 size={14} /> Redo</Button>
         <Button variant="primary" disabled={busy || !base || (!items.length && base === blob)} onClick={save}>{busy && <Spinner />} Save changes</Button>
