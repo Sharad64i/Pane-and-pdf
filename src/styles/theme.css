@@ -26,6 +26,27 @@
     --c-fg: 232 237 243; --c-muted: 148 160 176; --c-brand: 52 190 160; --c-brand-fg: 6 20 17;
   }
 }
+/* Manual background modes (top bar toggle). These override the default/system tokens. */
+:root[data-bgmode="paper"] {
+  --c-bg: 244 241 236;
+  --c-surface: 255 252 247;
+  --c-surface-2: 236 231 223;
+  --c-line: 214 206 194;
+  --c-fg: 36 33 28;
+  --c-muted: 92 86 78;
+  --c-brand: 14 107 92;
+  --c-brand-fg: 255 255 255;
+}
+:root[data-bgmode="dark"] {
+  --c-bg: 24 27 32;
+  --c-surface: 34 38 45;
+  --c-surface-2: 44 49 58;
+  --c-line: 68 76 90;
+  --c-fg: 228 225 219;
+  --c-muted: 168 164 156;
+  --c-brand: 82 196 168;
+  --c-brand-fg: 10 24 20;
+}
 body { @apply bg-bg text-fg font-sans antialiased; }
 :focus-visible { outline: 2px solid rgb(var(--c-brand)); outline-offset: 2px; }
 @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
